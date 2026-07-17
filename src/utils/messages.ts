@@ -2199,6 +2199,22 @@ export function normalizeMessagesForAPI(
           return
         }
         case 'assistant': {
+          // Interrupted streams and some Anthropic-compatible providers can
+          // persist a placeholder thinking block without its required text.
+          // Re-sending that block makes the API reject the entire history with
+          // "each thinking block must contain thinking". Drop only malformed
+          // thinking blocks; valid thinking and redacted_thinking blocks stay.
+          const validContent = message.message.content.filter(
+            block =>
+              block.type !== 'thinking' ||
+              (typeof block.thinking === 'string' &&
+                block.thinking.trim().length > 0),
+          )
+
+          // An assistant turn containing only a malformed thinking placeholder
+          // has no API-visible content after cleanup, so omit the empty turn.
+          if (validContent.length === 0) return
+
           // Normalize tool inputs for API (strip fields like plan from ExitPlanModeV2)
           // When tool search is NOT enabled, we must strip tool_search-specific fields
           // like 'caller' from tool_use blocks, as these are only valid with the
@@ -2208,7 +2224,7 @@ export function normalizeMessagesForAPI(
             ...message,
             message: {
               ...message.message,
-              content: message.message.content.map(block => {
+              content: validContent.map(block => {
                 if (block.type === 'tool_use') {
                   const tool = tools.find(t => toolMatchesName(t, block.name))
                   const normalizedInput = tool
